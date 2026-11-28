@@ -17,13 +17,15 @@ else
   RAYLIB_LIBS := $(shell $(PKG_CONFIG) --libs raylib 2>/dev/null)
 endif
 
-# A Windows release is one exe. System OpenGL stays a DLL. The console
-# subsystem is left on for export-cards; the game link adds -mwindows.
+# A Windows release is one exe. -static is required: on MSYS2, -Bstatic
+# does not stop the driver from linking libwinpthread dynamically.
+# OpenGL, GDI, and WinMM stay system DLLs. export-cards keeps a console;
+# the game link adds -mwindows.
 # raylib 6.2's pkg-config file does not list the system libraries a static
 # build needs, so those are named here.
 GAME_LDFLAGS :=
 ifeq ($(OS),Windows_NT)
-  RAYLIB_LIBS += -static-libgcc -static-libstdc++ -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic -lopengl32 -lgdi32 -lwinmm -lshell32
+  RAYLIB_LIBS += -static -lopengl32 -lgdi32 -lwinmm -lshell32
   GAME_LDFLAGS += -mwindows
 else ifeq ($(STATIC_RAYLIB),1)
   RAYLIB_LIBS += -lGL -lm -lpthread -ldl -lrt -lX11 -lXrandr -lXi -lXinerama -lXcursor -lXext
