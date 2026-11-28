@@ -38,6 +38,19 @@ constexpr Color kRed{186, 32, 44, 255};
 constexpr Color kBlack{24, 26, 30, 255};
 constexpr Color kPaper{250, 248, 242, 255};
 
+#ifndef PARROT_VERSION
+#define PARROT_VERSION "dev"
+#endif
+
+// Release version, and the git revision when the build had one.
+const char* build_id() {
+#ifdef PARROT_REVISION
+    return "v" PARROT_VERSION "+" PARROT_REVISION;
+#else
+    return "v" PARROT_VERSION;
+#endif
+}
+
 enum class Screen { Title, Play };
 enum class GrabKind { None, Button, Stock, Run };
 enum class Bird : uint8_t { Grey = 0, Cockatiel, Albino, Parakeet, Quaker, Lovebird };
@@ -657,7 +670,9 @@ Metrics layout_of(const App& app, int sw, int sh) {
 
     float bw = 96.f;
     float bh = 36.f;
-    float bx = static_cast<float>(sw) - margin - (bw * 3.f + 16.f);
+    // The build id sits in the top-right corner of the header. Keep the buttons clear of it.
+    float id_w = MeasureTextEx(app.font, build_id(), 16.f, 0).x;
+    float bx = static_cast<float>(sw) - margin - id_w - 18.f - (bw * 3.f + 16.f);
     float by = (top_bar - bh) / 2.f;
     m.undo = {bx, by, bw, bh};
     m.hint = {bx + bw + 8.f, by, bw, bh};
@@ -1020,6 +1035,14 @@ const char* status_line(const App& app) {
     return "";
 }
 
+void draw_build_id(const Font& font, int sw) {
+    const char* label = build_id();
+    const float size = 16.f;
+    Vector2 ts = MeasureTextEx(font, label, size, 0);
+    DrawTextEx(font, label, Vector2{static_cast<float>(sw) - 16.f - ts.x, (70.f - ts.y) / 2.f}, size, 0,
+               Color{214, 228, 206, 230});
+}
+
 void draw_hint_mark(const Metrics& m, const Game& game, const Hint& hint) {
     Color gold = kGold;
     gold.a = static_cast<unsigned char>(170 + 70.f * (0.5f + 0.5f * std::sin(static_cast<float>(GetTime()) * 5.f)));
@@ -1166,6 +1189,7 @@ void draw_play(const App& app, const Metrics& m, int sw, int sh) {
         draw_button(m.win_new, "New game", app.font, true, CheckCollisionPointRec(mouse, m.win_new));
         draw_button(m.win_undo, "Undo", app.font, undo_on, undo_on && CheckCollisionPointRec(mouse, m.win_undo));
     }
+    draw_build_id(app.font, sw);
 }
 
 void draw_title(const App& app, const Metrics& m, int sw) {
@@ -1242,6 +1266,7 @@ void draw_title(const App& app, const Metrics& m, int sw) {
         if (selected || hot) DrawRectangleRoundedLinesEx(r, 0.28f, 8, selected ? 3.f : 2.f, kGold);
         draw_centered(app.font, bird_name(static_cast<Bird>(i)), r, 16, kInk);
     }
+    draw_build_id(app.font, sw);
 }
 
 bool layout_ok(const Metrics& m, const Game& game, int sw, int sh, const char** why) {
@@ -1338,7 +1363,9 @@ void unload_card_art(App& app) {
 int main() {
     unsigned int flags = FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT | FLAG_MSAA_4X_HINT;
     SetConfigFlags(flags);
-    InitWindow(1280, 800, "Parrot Solitaire");
+    char window_title[96];
+    std::snprintf(window_title, sizeof window_title, "Parrot Solitaire  %s", build_id());
+    InitWindow(1280, 800, window_title);
     SetWindowMinSize(1024, 700);
     SetTargetFPS(60);
     SetExitKey(KEY_NULL);

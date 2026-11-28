@@ -36,6 +36,17 @@ ifneq ($(FONT_PATH),)
   GAME_CXXFLAGS += -DFONT_PATH=\"$(FONT_PATH)\"
 endif
 
+# The corner stamp is the release version plus the git revision, when git is available.
+PARROT_VERSION := $(shell tr -d '[:space:]' < VERSION)
+PARROT_REVISION := $(shell git rev-parse --short=7 HEAD 2>/dev/null)
+GAME_CXXFLAGS += -DPARROT_VERSION=\"$(PARROT_VERSION)\"
+ifneq ($(PARROT_REVISION),)
+  ifneq ($(shell git status --porcelain 2>/dev/null),)
+    PARROT_REVISION := $(PARROT_REVISION)-dirty
+  endif
+  GAME_CXXFLAGS += -DPARROT_REVISION=\"$(PARROT_REVISION)\"
+endif
+
 # resources/*.jpg are turned into ExportImageAsCode() headers, then compiled in.
 CARD_HEADERS := $(BUILD)/gen/card_grey.h $(BUILD)/gen/card_cockatiel.h $(BUILD)/gen/card_albino.h \
 	$(BUILD)/gen/card_parakeet.h $(BUILD)/gen/card_quaker.h $(BUILD)/gen/card_lovebird.h
@@ -90,7 +101,7 @@ $(BUILD)/gen/card_lovebird.h: resources/card-lovebird.jpg $(BUILD)/export-cards$
 $(BUILD)/card_art.o: src/card_art.cpp src/card_art.hpp $(CARD_HEADERS)
 	$(CXX) $(GAME_CXXFLAGS) -I$(BUILD)/gen -c -o $@ src/card_art.cpp
 
-$(BUILD)/parrot-solitaire$(EXE): src/main.cpp src/rules.cpp src/rules.hpp $(BUILD)/card_art.o
+$(BUILD)/parrot-solitaire$(EXE): src/main.cpp src/rules.cpp src/rules.hpp $(BUILD)/card_art.o VERSION
 	mkdir -p $(BUILD)
 	$(CXX) $(GAME_CXXFLAGS) -o $@ src/main.cpp src/rules.cpp $(BUILD)/card_art.o $(RAYLIB_LIBS) $(GAME_LDFLAGS)
 
