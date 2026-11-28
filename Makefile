@@ -19,10 +19,14 @@ endif
 
 # A Windows release is one exe. System OpenGL stays a DLL. The console
 # subsystem is left on for export-cards; the game link adds -mwindows.
+# raylib 6.2's pkg-config file does not list the system libraries a static
+# build needs, so those are named here.
 GAME_LDFLAGS :=
 ifeq ($(OS),Windows_NT)
-  RAYLIB_LIBS += -static-libgcc -static-libstdc++ -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic
+  RAYLIB_LIBS += -static-libgcc -static-libstdc++ -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic -lopengl32 -lgdi32 -lwinmm -lshell32
   GAME_LDFLAGS += -mwindows
+else ifeq ($(STATIC_RAYLIB),1)
+  RAYLIB_LIBS += -lGL -lm -lpthread -ldl -lrt -lX11 -lXrandr -lXi -lXinerama -lXcursor -lXext
 endif
 
 GAME_CXXFLAGS := $(CXXFLAGS) $(RAYLIB_CFLAGS)
