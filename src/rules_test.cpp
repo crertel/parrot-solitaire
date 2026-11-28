@@ -1,5 +1,6 @@
 #include "rules.hpp"
 
+#include <algorithm>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -495,6 +496,128 @@ void test_hints(Check& check) {
     check.expect(!oscillated, "following hints does not swap a stack back and forth");
 }
 
+// What the rules promise, written a second way, so a random walk can compare
+// try_move against it: the cards lifted must be face up, one suit, and
+// descending by one; they land on an empty column or on the next rank up.
+// Colour and the destination's suit do not matter.
+MoveError expected_move(const Game& game, int from, int to, int count) {
+    if (game.won) return MoveError::GameOver;
+    if (from == to) return MoveError::SameColumn;
+    const std::vector<Card>& source = game.columns[static_cast<std::size_t>(from)];
+    const std::vector<Card>& dest = game.columns[static_cast<std::size_t>(to)];
+    if (source.empty()) return MoveError::EmptySource;
+    if (count <= 0 || count > static_cast<int>(source.size())) return MoveError::NotARun;
+    const std::size_t first = source.size() - static_cast<std::size_t>(count);
+    for (std::size_t i = first; i < source.size(); ++i) {
+        if (!source[i].face_up) return MoveError::NotARun;
+        if (i > first && (source[i].suit != source[first].suit || source[i].rank + 1 != source[i - 1].rank)) {
+            return MoveError::NotARun;
+        }
+    }
+    if (!dest.empty() && dest.back().rank != source[first].rank + 1) return MoveError::RankMismatch;
+    return MoveError::Ok;
+}
+
+void test_mixed_suits(Check& check) {
+    // Spider builds by rank alone. Red on red, black on black, and red on
+    // black are all legal landings; only a lift of several cards asks for one suit.
+    const Suit suits[] = {Suit::Spades, Suit::Hearts, Suit::Diamonds, Suit::Clubs};
+    for (Suit lower : suits) {
+        for (Suit upper : suits) {
+            Layout layout;
+            layout.difficulty = Difficulty::FourSuits;
+            layout.columns[0] = {C(lower, 9), C(upper, 8)};
+            layout.columns[1] = {C(lower, 9)};
+            layout.columns[2] = {C(upper, 10)};
+            occupy(layout);
+            Game game = parrot::from_layout(std::move(layout));
+            const std::string pair = std::string(parrot::to_string(upper)) + " on " + parrot::to_string(lower);
+            check.err(parrot::try_move(game, 0, 1, 1), MoveError::Ok, "an eight lands on a nine: " + pair);
+            // Now column 1 is nine, eight. It moves as a pair only when the suits match.
+            const MoveError want = lower == upper ? MoveError::Ok : MoveError::NotARun;
+            check.err(parrot::try_move(game, 1, 2, 2), want, "a nine-eight pair onto a ten: " + pair);
+        }
+    }
+
+    // A descending pile of mixed suits is stuck as a pile, but its top card
+    // still moves, and each card under it moves once it is the top.
+    Layout pile;
+    pile.difficulty = Difficulty::FourSuits;
+    pile.columns[0] = {C(Suit::Spades, 9), C(Suit::Hearts, 8), C(Suit::Diamonds, 7), C(Suit::Diamonds, 6)};
+    pile.columns[1] = {C(Suit::Clubs, 10)};
+    pile.columns[2] = {C(Suit::Clubs, 8)};
+    pile.columns[3] = {C(Suit::Hearts, 9)};
+    occupy(pile);
+    Game stuck = parrot::from_layout(std::move(pile));
+    check.eq(parrot::movable_run_length(stuck.columns[0]), 2, "only the two diamonds lift together");
+    check.err(parrot::try_move(stuck, 0, 1, 4), MoveError::NotARun, "the mixed pile does not move onto the ten");
+    check.err(parrot::try_move(stuck, 0, 2, 3), MoveError::NotARun, "nor does its mixed lower part");
+    check.err(parrot::try_move(stuck, 0, 2, 2), MoveError::Ok, "the diamond pair moves onto a club eight");
+    check.err(parrot::try_move(stuck, 0, 3, 1), MoveError::Ok, "then the heart eight moves onto a heart nine");
+    check.err(parrot::try_move(stuck, 0, 1, 1), MoveError::Ok, "then the spade nine moves onto the club ten");
+
+    // A mixed king-to-ace pile is not a finished run.
+    Layout almost;
+    almost.difficulty = Difficulty::TwoSuits;
+    almost.columns[0] = descending(Suit::Spades, 13, 8);
+    std::vector<Card> hearts = descending(Suit::Hearts, 7, 2);
+    almost.columns[0].insert(almost.columns[0].end(), hearts.begin(), hearts.end());
+    almost.columns[1] = {C(Suit::Spades, 1)};
+    occupy(almost);
+    Game mixed = parrot::from_layout(std::move(almost));
+    check.err(parrot::try_move(mixed, 1, 0, 1), MoveError::Ok, "the ace lands on the two");
+    check.eq(static_cast<int>(mixed.completed.size()), 0, "a king-to-ace pile of two suits stays on the table");
+    check.eq(static_cast<int>(mixed.columns[0].size()), 13, "all thirteen cards are still in the column");
+
+    // Random walks over real deals. Every answer from try_move must match the
+    // second statement of the rules above, and no card may be lost or copied.
+    const Difficulty levels[] = {Difficulty::TwoSuits, Difficulty::FourSuits};
+    for (Difficulty level : levels) {
+        int wrong = 0;
+        int lost = 0;
+        int accepted = 0;
+        int refused_run = 0;
+        uint32_t state = 12345u + static_cast<uint32_t>(level);
+        auto next = [&state](int bound) {
+            state = state * 1664525u + 1013904223u;
+            return static_cast<int>((state >> 8) % static_cast<uint32_t>(bound));
+        };
+        for (uint32_t seed = 1; seed <= 40; ++seed) {
+            Game game = parrot::deal_new(level, seed);
+            for (int step = 0; step < 600 && !game.won; ++step) {
+                if (next(60) == 0) {
+                    parrot::try_deal(game);
+                } else {
+                    // Half the tries follow a hint so the table keeps changing; the rest are blind.
+                    int from = next(parrot::kColumns);
+                    int to = next(parrot::kColumns);
+                    const int height = static_cast<int>(game.columns[static_cast<std::size_t>(from)].size());
+                    int count = 1 + next(std::max(1, std::min(height, 4)));
+                    if (next(2) == 0) {
+                        const std::optional<Hint> hint = parrot::find_hint(game);
+                        if (hint && !hint->deal) {
+                            from = hint->from;
+                            to = hint->to;
+                            count = hint->count;
+                        }
+                    }
+                    const MoveError want = expected_move(game, from, to, count);
+                    const MoveError got = parrot::try_move(game, from, to, count);
+                    if (got != want) ++wrong;
+                    if (got == MoveError::Ok) ++accepted;
+                    if (got == MoveError::NotARun) ++refused_run;
+                }
+                if (cards_on_table(game) != 104) ++lost;
+            }
+        }
+        const std::string name = parrot::to_string(level);
+        check.eq(wrong, 0, name + ": every random move is judged by rank and same-suit lift alone");
+        check.eq(lost, 0, name + ": random play keeps 104 cards");
+        check.expect(accepted > 500, name + ": the random walk made real moves");
+        check.expect(refused_run > 50, name + ": the random walk tried mixed lifts");
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -509,6 +632,7 @@ int main() {
     test_undo_points_stack(check);
     test_win(check);
     test_hints(check);
+    test_mixed_suits(check);
 
     if (check.failed != 0) {
         std::cerr << check.failed << " failed, " << check.passed << " passed\n";
