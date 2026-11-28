@@ -1,0 +1,124 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config curl ca-certificates \
+            libgl1-mesa-dev libx11-dev libxrandr-dev libxi-dev \
+            libxinerama-dev libxcursor-dev libxext-dev
+      - name: Build raylib
+        run: bash scripts/build-raylib.sh
+      - name: Build the game
+        run: |
+          pc=$(find .raylib -name raylib.pc | head -1)
+          export PKG_CONFIG_PATH="$(dirname "$pc")"
+          make -j"$(nproc)" test game STATIC_RAYLIB=1
+          if ldd build/parrot-solitaire | grep -q 'libraylib'; then
+            echo "the release binary still links libraylib dynamically" >&2
+            ldd build/parrot-solitaire
+            exit 1
+          fi
+      - name: Package
+        run: bash scripts/package-release.sh linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*.tar.gz
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            make
+            pkgconf
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-curl
+      - name: Build raylib
+        run: bash scripts/build-raylib.sh
+      - name: Build the game
+        run: |
+          pc=$(find .raylib -name raylib.pc | head -1)
+          export PKG_CONFIG_PATH="$(dirname "$pc")"
+          make -j"$(nproc)" test game STATIC_RAYLIB=1
+          echo "imported DLLs:"
+          objdump -p build/parrot-solitaire.exe | grep 'DLL Name'
+          if objdump -p build/parrot-solitaire.exe | grep -Eiq 'libstdc\+\+|libgcc|libwinpthread|raylib'; then
+            echo "the Windows release still depends on a bundled runtime DLL" >&2
+            exit 1
+          fi
+      - name: Package
+        run: bash scripts/package-release.sh windows
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the tag against VERSION
+        run: |
+          version=$(tr -d '[:space:]' < VERSION)
+          tag="${GITHUB_REF_NAME#v}"
+          if [[ "$tag" != "$version" ]]; then
+            echo "tag v$tag does not match VERSION $version" >&2
+            exit 1
+          fi
+      - name: Release notes from the changelog
+        run: |
+          version=$(tr -d '[:space:]' < VERSION)
+          awk -v ver="$version" '
+            $0 ~ "^## \\[" ver "\\]" { show=1; next }
+            show && /^## / { exit }
+            show { print }
+          ' CHANGELOG.md | sed -e '/./,$!d' > notes.md
+          if [[ ! -s notes.md ]]; then
+            echo "CHANGELOG.md has no notes for $version" >&2
+            exit 1
+          fi
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(tr -d '[:space:]' < VERSION)
+          gh release create "v${version}" dist/* \
+            --title "Parrot Solitaire ${version}" \
+            --notes-file notes.md

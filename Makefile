@@ -2,9 +2,28 @@ CXX ?= c++
 CXXFLAGS ?= -std=c++20 -Wall -Wextra -Wpedantic -Werror -O2
 BUILD := build
 FONT_PATH ?=
+PKG_CONFIG ?= pkg-config
 
-RAYLIB_CFLAGS := $(shell pkg-config --cflags raylib 2>/dev/null)
-RAYLIB_LIBS := $(shell pkg-config --libs raylib 2>/dev/null)
+ifeq ($(OS),Windows_NT)
+  EXE := .exe
+else
+  EXE :=
+endif
+
+RAYLIB_CFLAGS := $(shell $(PKG_CONFIG) --cflags raylib 2>/dev/null)
+ifeq ($(STATIC_RAYLIB),1)
+  RAYLIB_LIBS := $(shell $(PKG_CONFIG) --libs --static raylib 2>/dev/null)
+else
+  RAYLIB_LIBS := $(shell $(PKG_CONFIG) --libs raylib 2>/dev/null)
+endif
+
+# A Windows release is one exe. System OpenGL stays a DLL. The console
+# subsystem is left on for export-cards; the game link adds -mwindows.
+GAME_LDFLAGS :=
+ifeq ($(OS),Windows_NT)
+  RAYLIB_LIBS += -static-libgcc -static-libstdc++ -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic
+  GAME_LDFLAGS += -mwindows
+endif
 
 GAME_CXXFLAGS := $(CXXFLAGS) $(RAYLIB_CFLAGS)
 ifneq ($(FONT_PATH),)
@@ -19,55 +38,55 @@ CARD_HEADERS := $(BUILD)/gen/card_grey.h $(BUILD)/gen/card_cockatiel.h $(BUILD)/
 
 all: test game
 
-test: $(BUILD)/rules_test
-	$(BUILD)/rules_test
+test: $(BUILD)/rules_test$(EXE)
+	$(BUILD)/rules_test$(EXE)
 
-game: $(BUILD)/parrot-solitaire
+game: $(BUILD)/parrot-solitaire$(EXE)
 
 run: game
-	$(BUILD)/parrot-solitaire
+	$(BUILD)/parrot-solitaire$(EXE)
 
 smoke: game
-	PARROT_SMOKE=1 $(BUILD)/parrot-solitaire
+	PARROT_SMOKE=1 $(BUILD)/parrot-solitaire$(EXE)
 
-$(BUILD)/rules_test: src/rules.cpp src/rules_test.cpp src/rules.hpp
+$(BUILD)/rules_test$(EXE): src/rules.cpp src/rules_test.cpp src/rules.hpp
 	mkdir -p $(BUILD)
 	$(CXX) $(CXXFLAGS) -o $@ src/rules.cpp src/rules_test.cpp
 
-$(BUILD)/export-cards: src/export_cards.cpp
+$(BUILD)/export-cards$(EXE): src/export_cards.cpp
 	mkdir -p $(BUILD)
 	$(CXX) $(GAME_CXXFLAGS) -o $@ src/export_cards.cpp $(RAYLIB_LIBS)
 
-$(BUILD)/gen/card_grey.h: resources/card-grey.jpg $(BUILD)/export-cards
+$(BUILD)/gen/card_grey.h: resources/card-grey.jpg $(BUILD)/export-cards$(EXE)
 	mkdir -p $(BUILD)/gen
-	$(BUILD)/export-cards $< $@
+	$(BUILD)/export-cards$(EXE) $< $@
 
-$(BUILD)/gen/card_cockatiel.h: resources/card-cockatiel.jpg $(BUILD)/export-cards
+$(BUILD)/gen/card_cockatiel.h: resources/card-cockatiel.jpg $(BUILD)/export-cards$(EXE)
 	mkdir -p $(BUILD)/gen
-	$(BUILD)/export-cards $< $@
+	$(BUILD)/export-cards$(EXE) $< $@
 
-$(BUILD)/gen/card_albino.h: resources/card-albino.jpg $(BUILD)/export-cards
+$(BUILD)/gen/card_albino.h: resources/card-albino.jpg $(BUILD)/export-cards$(EXE)
 	mkdir -p $(BUILD)/gen
-	$(BUILD)/export-cards $< $@
+	$(BUILD)/export-cards$(EXE) $< $@
 
-$(BUILD)/gen/card_parakeet.h: resources/card-parakeet.jpg $(BUILD)/export-cards
+$(BUILD)/gen/card_parakeet.h: resources/card-parakeet.jpg $(BUILD)/export-cards$(EXE)
 	mkdir -p $(BUILD)/gen
-	$(BUILD)/export-cards $< $@
+	$(BUILD)/export-cards$(EXE) $< $@
 
-$(BUILD)/gen/card_quaker.h: resources/card-quaker.jpg $(BUILD)/export-cards
+$(BUILD)/gen/card_quaker.h: resources/card-quaker.jpg $(BUILD)/export-cards$(EXE)
 	mkdir -p $(BUILD)/gen
-	$(BUILD)/export-cards $< $@
+	$(BUILD)/export-cards$(EXE) $< $@
 
-$(BUILD)/gen/card_lovebird.h: resources/card-lovebird.jpg $(BUILD)/export-cards
+$(BUILD)/gen/card_lovebird.h: resources/card-lovebird.jpg $(BUILD)/export-cards$(EXE)
 	mkdir -p $(BUILD)/gen
-	$(BUILD)/export-cards $< $@
+	$(BUILD)/export-cards$(EXE) $< $@
 
 $(BUILD)/card_art.o: src/card_art.cpp src/card_art.hpp $(CARD_HEADERS)
 	$(CXX) $(GAME_CXXFLAGS) -I$(BUILD)/gen -c -o $@ src/card_art.cpp
 
-$(BUILD)/parrot-solitaire: src/main.cpp src/rules.cpp src/rules.hpp $(BUILD)/card_art.o
+$(BUILD)/parrot-solitaire$(EXE): src/main.cpp src/rules.cpp src/rules.hpp $(BUILD)/card_art.o
 	mkdir -p $(BUILD)
-	$(CXX) $(GAME_CXXFLAGS) -o $@ src/main.cpp src/rules.cpp $(BUILD)/card_art.o $(RAYLIB_LIBS)
+	$(CXX) $(GAME_CXXFLAGS) -o $@ src/main.cpp src/rules.cpp $(BUILD)/card_art.o $(RAYLIB_LIBS) $(GAME_LDFLAGS)
 
 clean:
 	rm -rf $(BUILD)

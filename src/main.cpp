@@ -13,14 +13,13 @@
 extern "C" void rlDrawRenderBatchActive(void);
 
 #include <algorithm>
-#include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <filesystem>
 #include <optional>
-#include <sys/stat.h>
 
 namespace {
 using parrot::Card;
@@ -79,7 +78,8 @@ struct Metrics {
 // One JSON object per line. The first line deals the game; later lines are
 // the actions, including ones the rules refused. Flushed on every line so a
 // crash still leaves a replay: deal_new(seed), then each "ok":true action.
-// Files land in $XDG_STATE_HOME/parrot-solitaire/, or ~/.local/state/parrot-solitaire/.
+// Files land in $XDG_STATE_HOME/parrot-solitaire/, ~/.local/state/parrot-solitaire/,
+// or %LOCALAPPDATA%\parrot-solitaire on Windows.
 struct GameLog {
     FILE* file = nullptr;
 
@@ -120,18 +120,25 @@ struct GameLog {
     }
 
     static bool log_dir(char* out, std::size_t out_n) {
-        char base[360];
-        const char* state = std::getenv("XDG_STATE_HOME");
-        if (state != nullptr && state[0] != '\0') {
-            std::snprintf(base, sizeof base, "%s", state);
-        } else {
-            const char* home = std::getenv("HOME");
-            if (home == nullptr || home[0] == '\0') return false;
-            std::snprintf(base, sizeof base, "%s/.local/state", home);
-            if (mkdir(base, 0700) != 0 && errno != EEXIST) return false;
-        }
-        std::snprintf(out, out_n, "%s/parrot-solitaire", base);
-        return mkdir(out, 0700) == 0 || errno == EEXIST;
+        namespace fs = std::filesystem;
+        const auto set = [](const char* value) { return value != nullptr && value[0] != '\0'; };
+        fs::path base;
+#if defined(_WIN32)
+        if (const char* local = std::getenv("LOCALAPPDATA"); set(local)) base = local;
+        else if (const char* profile = std::getenv("USERPROFILE"); set(profile)) base = fs::path(profile) / "AppData" / "Local";
+#else
+        if (const char* state = std::getenv("XDG_STATE_HOME"); set(state)) base = state;
+        else if (const char* home = std::getenv("HOME"); set(home)) base = fs::path(home) / ".local" / "state";
+#endif
+        if (base.empty()) return false;
+        fs::path dir = base / "parrot-solitaire";
+        std::error_code error;
+        fs::create_directories(dir, error);
+        if (error) return false;
+        const std::string text = dir.string();
+        if (text.size() + 1 > out_n) return false;
+        std::snprintf(out, out_n, "%s", text.c_str());
+        return true;
     }
 };
 
@@ -1273,7 +1280,11 @@ bool layout_ok(const Metrics& m, const Game& game, int sw, int sh, const char** 
 }
 
 Font load_ui_font() {
+    // Releases ship LiberationSans-Bold.ttf next to the executable.
+    char beside[520];
+    std::snprintf(beside, sizeof beside, "%sLiberationSans-Bold.ttf", GetApplicationDirectory());
     const char* paths[] = {
+        beside,
 #ifdef FONT_PATH
         FONT_PATH,
 #endif

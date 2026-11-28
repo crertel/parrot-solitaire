@@ -12,7 +12,7 @@
       packages = each (pkgs: {
         default = pkgs.stdenv.mkDerivation {
           pname = "parrot-solitaire";
-          version = "0.0.1";
+          version = pkgs.lib.removeSuffix "\n" (builtins.readFile ./VERSION);
           src = ./.;
           nativeBuildInputs = [ pkgs.gnumake pkgs.pkg-config ];
           buildInputs = [ pkgs.raylib pkgs.liberation_ttf ];
