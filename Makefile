@@ -101,9 +101,9 @@ $(BUILD)/gen/card_lovebird.h: resources/card-lovebird.jpg $(BUILD)/export-cards$
 $(BUILD)/card_art.o: src/card_art.cpp src/card_art.hpp $(CARD_HEADERS)
 	$(CXX) $(GAME_CXXFLAGS) -I$(BUILD)/gen -c -o $@ src/card_art.cpp
 
-$(BUILD)/parrot-solitaire$(EXE): src/main.cpp src/rules.cpp src/rules.hpp $(BUILD)/card_art.o VERSION
+$(BUILD)/parrot-solitaire$(EXE): src/main.cpp src/rules.cpp src/rules.hpp src/card_designs.cpp src/card_designs.hpp $(BUILD)/card_art.o VERSION
 	mkdir -p $(BUILD)
-	$(CXX) $(GAME_CXXFLAGS) -o $@ src/main.cpp src/rules.cpp $(BUILD)/card_art.o $(RAYLIB_LIBS) $(GAME_LDFLAGS)
+	$(CXX) $(GAME_CXXFLAGS) -o $@ src/main.cpp src/rules.cpp src/card_designs.cpp $(BUILD)/card_art.o $(RAYLIB_LIBS) $(GAME_LDFLAGS)
 
 clean:
 	rm -rf $(BUILD)
